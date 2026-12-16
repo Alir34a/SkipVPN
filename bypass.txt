@@ -1,0 +1,5 @@
+﻿# Add one website domain per line (comments starting with # are ignored)
+digikala.com
+www.digikala.com
+aparat.com
+www.aparat.com
