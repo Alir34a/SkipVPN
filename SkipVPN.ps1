@@ -12,7 +12,7 @@ if (-not $isAdmin) {
     exit
 }
 
-# --- Single-Instance Lock (Prevents duplicate tray icons & windows) ---
+# --- Single-Instance Lock ---
 $createdNew = $false
 $script:AppMutex = New-Object System.Threading.Mutex($true, "Global\SkipVPN_SingleInstance_Mutex", [ref]$createdNew)
 $ShowSignalEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, "Global\SkipVPN_ShowWindow_Event")
@@ -76,12 +76,12 @@ function New-AppIcon {
 
 $script:CustomIcon = New-AppIcon
 
-# Resolve base directory accurately for both .ps1 and compiled .exe
+# --- Accurate Portable Directory Resolution (Works identically for .ps1 and moved .exe) ---
 $CurrentProcessPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
 if ($CurrentProcessPath -like "*powershell.exe" -or $CurrentProcessPath -like "*pwsh.exe") {
     $BaseDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
-    $BaseDir = Split-Path -Parent $CurrentProcessPath
+    $BaseDir = [System.AppContext]::BaseDirectory.TrimEnd('\')
 }
 
 $RepoUrl        = "https://github.com/Alir34a/SkipVPN"
@@ -112,7 +112,8 @@ function Set-StartupEnabled {
         if ($CurrentProcessPath -like "*powershell.exe" -or $CurrentProcessPath -like "*pwsh.exe") {
             $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" --minimized"
         } else {
-            $action = New-ScheduledTaskAction -Execute "`"$CurrentProcessPath`"" -Argument "--minimized"
+            $exeFull = Join-Path $BaseDir (Split-Path -Leaf $CurrentProcessPath)
+            $action = New-ScheduledTaskAction -Execute "`"$exeFull`"" -Argument "--minimized"
         }
         $trigger   = New-ScheduledTaskTrigger -AtLogOn
         $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
@@ -457,8 +458,8 @@ $App.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="TxtFooter" Grid.Column="0" Text="Initializing..." VerticalAlignment="Center" FontSize="12" Foreground="#A6ADC8"/>
-            <Button x:Name="BtnGitHub" Grid.Column="1" Content="GitHub" Padding="10,4" Margin="0,0,8,0"
+            <TextBlock x:Name="TxtFooter" Grid.Column="0" Text="Initializing..." VerticalAlignment="Center" FontSize="11" Foreground="#A6ADC8" TextTrimming="CharacterEllipsis"/>
+            <Button x:Name="BtnGitHub" Grid.Column="1" Content="GitHub" Padding="10,4" Margin="8,0,8,0"
                     Background="#313244" Foreground="#89B4FA" FontSize="11" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand"
                     ToolTip="https://github.com/Alir34a/SkipVPN"/>
             <Button x:Name="BtnExitApp" Grid.Column="2" Content="Quit &amp; Clean" Padding="10,4"
@@ -494,6 +495,11 @@ $BtnExitApp     = $Window.FindName("BtnExitApp")
 
 $TxtDomains.Text = Get-Content -Path $BypassFile -Raw -Encoding UTF8
 $ChkStartup.IsChecked = Test-StartupEnabled
+
+# Auto-update startup path if the user moved SkipVPN.exe to a new folder
+if ($ChkStartup.IsChecked) {
+    try { Set-StartupEnabled -Enable $true } catch {}
+}
 
 # --- System Tray Icon Setup ---
 
@@ -603,7 +609,7 @@ function Save-DomainEditor {
 
 $BtnSaveDomains.Add_Click({
     Save-DomainEditor
-    $TxtFooter.Text = "Domain list saved."
+    $TxtFooter.Text = "Saved to: $BypassFile"
     Update-Dashboard -RunCheck -ForceDns
 })
 
@@ -612,7 +618,7 @@ $BtnApply.Add_Click({
     $TxtFooter.Text = "Applying skip rules..."
     $ok = Invoke-ApplyRoutes
     Update-Dashboard -RunCheck
-    $TxtFooter.Text = if ($ok) { "Skip rules applied." } else { "Failed: Physical gateway not detected." }
+    $TxtFooter.Text = if ($ok) { "Skip rules applied ($BaseDir)" } else { "Failed: Physical gateway not detected." }
 })
 
 $BtnReset.Add_Click({
@@ -626,13 +632,13 @@ $BtnCheck.Add_Click({
     Save-DomainEditor
     $TxtFooter.Text = "Checking live routes..."
     Update-Dashboard -RunCheck -ForceDns
-    $TxtFooter.Text = "Route verification updated."
+    $TxtFooter.Text = "Active folder: $BaseDir"
 })
 
 $ChkStartup.Add_Click({
     try {
         Set-StartupEnabled -Enable ([bool]$ChkStartup.IsChecked)
-        $TxtFooter.Text = if ($ChkStartup.IsChecked) { "Added to Windows Startup (Task Scheduler)." } else { "Removed from Windows Startup." }
+        $TxtFooter.Text = if ($ChkStartup.IsChecked) { "Startup enabled for: $BaseDir" } else { "Removed from Windows Startup." }
     } catch {
         $TxtFooter.Text = "Could not update Windows Startup task."
     }
@@ -659,7 +665,7 @@ $Timer.Add_Tick({
             if ($vpnOn) {
                 Invoke-ApplyRoutes | Out-Null
                 Update-Dashboard -RunCheck
-                $TxtFooter.Text = "VPN connected: Skip rules applied automatically."
+                $TxtFooter.Text = "VPN connected: Skip rules applied ($BaseDir)"
             } else {
                 Invoke-ResetRoutes
                 Update-Dashboard -RunCheck
@@ -681,10 +687,10 @@ function Initialize-AppEngine {
 
     if ($ChkAutoSync.IsChecked -and $vpnOn) {
         Invoke-ApplyRoutes | Out-Null
-        $TxtFooter.Text = "VPN is active. Skip rules applied automatically."
+        $TxtFooter.Text = "VPN active — Folder: $BaseDir"
     } else {
         Invoke-ResetRoutes
-        $TxtFooter.Text = "Waiting for VPN connection."
+        $TxtFooter.Text = "Ready — Folder: $BaseDir"
     }
 
     Update-Dashboard -RunCheck -ForceDns
